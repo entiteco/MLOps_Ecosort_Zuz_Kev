@@ -96,9 +96,11 @@ resource "azurerm_linux_virtual_machine" "main" {
 
   # Read only at first boot. Any change here recreates the VM.
   custom_data = base64encode(templatefile("${path.module}/cloud-init.yaml", {
-    admin_username = var.admin_username
-    k3s_version    = var.k3s_version
-    public_ip      = azurerm_public_ip.main.ip_address
+    admin_username     = var.admin_username
+    k3s_version        = var.k3s_version
+    k3s_install_commit = var.k3s_install_commit
+    k3s_install_sha256 = var.k3s_install_sha256
+    public_ip          = azurerm_public_ip.main.ip_address
   }))
 
   admin_ssh_key {

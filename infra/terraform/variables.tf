@@ -79,6 +79,28 @@ variable "k3s_version" {
   default     = "v1.37.4+k3s1"
 }
 
+variable "k3s_install_commit" {
+  description = "Commit of k3s-io/k3s that provides install.sh. The default is the commit of tag v1.37.4+k3s1."
+  type        = string
+  default     = "7543011913203918f19d4049d8cc58ab42d67605"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.k3s_install_commit))
+    error_message = "k3s_install_commit must be a full 40-character commit SHA."
+  }
+}
+
+variable "k3s_install_sha256" {
+  description = "SHA-256 of install.sh at k3s_install_commit. Update both together."
+  type        = string
+  default     = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.k3s_install_sha256))
+    error_message = "k3s_install_sha256 must be a 64-character hexadecimal digest."
+  }
+}
+
 variable "auto_shutdown_enabled" {
   description = "Stop and deallocate the VM every day to save credits."
   type        = bool

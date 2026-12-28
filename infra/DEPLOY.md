@@ -9,8 +9,8 @@ Une VM Ubuntu 24.04 exécute k3s. Traefik reçoit le trafic HTTP et le répartit
 
 PostgreSQL et MLflow restent internes au cluster.
 
-Suivre les étapes dans l'ordre : la CD a besoin de la VM, du Secret Kubernetes et des
-secrets GitHub. Sauf mention contraire, les commandes se lancent depuis la racine du dépôt.
+Suivre les étapes dans l'ordre : la CD a besoin de la VM, du Secret Kubernetes et de
+l'environnement GitHub `production`. Sauf mention contraire, les commandes se lancent depuis la racine du dépôt.
 
 ## 1. Provisionner la VM
 
@@ -40,6 +40,35 @@ Si Azure refuse la région ou la taille de VM (fréquent avec Azure for Students
 
 L'état Terraform (`terraform.tfstate`) est local et ignoré par Git : une seule personne
 gère l'infrastructure, et ce fichier est nécessaire pour `terraform destroy`.
+
+Récupérer la clé hôte de la VM par le canal authentifié d'Azure. Elle permet à SSH de
+vérifier qu'il parle bien à cette VM, dès la première connexion :
+
+```bash
+HOST_KEY="$(az vm run-command invoke -g ecosort-mlops-rg -n ecosort-vm \
+  --command-id RunShellScript \
+  --scripts 'cat /etc/ssh/ssh_host_ed25519_key.pub' \
+  --query 'value[0].message' -o tsv | grep -oE 'ssh-ed25519 [A-Za-z0-9+/=]+')"
+
+[ -n "$HOST_KEY" ] && echo "$VM_IP $HOST_KEY" > ecosort_known_hosts
+cat ecosort_known_hosts
+cat ecosort_known_hosts >> ~/.ssh/known_hosts
+```
+
+La ligne affichée doit avoir la forme `<VM_IP> ssh-ed25519 AAAA...`. Le fichier
+`ecosort_known_hosts` sert à l'étape 3 ; il ne contient qu'une clé publique.
+
+Si `run-command` est indisponible, utiliser `ssh-keyscan`, qui ne prouve pas l'identité de
+la VM à lui seul :
+
+```bash
+ssh-keyscan -t ed25519 "$VM_IP" > ecosort_known_hosts
+ssh-keygen -lf ecosort_known_hosts
+```
+
+Comparer alors l'empreinte `SHA256:...` avec celle affichée dans le portail Azure (VM >
+Boot diagnostics > Serial log, ou Serial console), puis ajouter le fichier à
+`~/.ssh/known_hosts` seulement si elles sont identiques.
 
 Attendre la fin de l'installation de k3s :
 
@@ -78,21 +107,37 @@ décrit dans `infra/k8s/secret.yaml.template`.
 
 ## 3. Configurer les secrets GitHub Actions
 
-Dans Settings > Secrets and variables > Actions :
+Les secrets de déploiement vont dans un environnement `production` limité à `main`, et non
+au niveau du dépôt : un workflow lancé depuis une autre branche ne peut pas les lire.
+
+Créer l'environnement **avant** de fusionner. Sinon, GitHub le crée tout seul au premier
+lancement de la CD, sans aucune restriction de branche.
+
+1. Settings > Environments > New environment, nom : `production`.
+2. Deployment branches and tags > Selected branches and tags > Add deployment branch or tag
+   rule, motif : `main`.
+3. Facultatif : Required reviewers, pour valider chaque déploiement à la main.
+4. Environment secrets > Add environment secret, pour chacun des 4 secrets :
 
 | Secret | Valeur |
 |---|---|
 | `AZURE_VM_HOST` | IP publique (`terraform output -raw vm_public_ip`) |
 | `AZURE_VM_USER` | `azureuser` |
 | `AZURE_VM_SSH_KEY` | Contenu complet de la clé privée `~/.ssh/ecosort_azure` |
+| `AZURE_VM_KNOWN_HOSTS` | Contenu de `ecosort_known_hosts` (étape 1) |
 
-Ou avec la CLI GitHub :
+Les secrets peuvent aussi être ajoutés avec la CLI GitHub, une fois l'environnement créé :
 
 ```bash
-gh secret set AZURE_VM_HOST --body "$VM_IP"
-gh secret set AZURE_VM_USER --body azureuser
-gh secret set AZURE_VM_SSH_KEY < ~/.ssh/ecosort_azure
+gh secret set AZURE_VM_HOST --env production --body "$VM_IP"
+gh secret set AZURE_VM_USER --env production --body azureuser
+gh secret set AZURE_VM_SSH_KEY --env production < ~/.ssh/ecosort_azure
+gh secret set AZURE_VM_KNOWN_HOSTS --env production < ecosort_known_hosts
+rm ecosort_known_hosts
 ```
+
+Si ces secrets existent déjà dans Settings > Secrets and variables > Actions > Repository
+secrets, les y supprimer.
 
 `GITHUB_TOKEN` est fourni par GitHub : rien à créer pour pousser sur GHCR.
 
@@ -148,6 +193,10 @@ curl -H "X-API-Key: <cle>" -F "file=@image.jpg" http://$VM_IP/api/predict
 La cible du HPA affiche `<unknown>` pendant la première minute, le temps que metrics-server
 collecte des mesures.
 
+MLflow n'a pas d'authentification : la `NetworkPolicy` de `infra/k8s/networkpolicy.yaml`
+bloque tous les autres pods, et l'accès passe uniquement par `kubectl port-forward`. Le
+fichier indique comment autoriser un pod précis.
+
 Ouvrir MLflow sur http://localhost:5000 (utiliser `5001:localhost:5000` si AirPlay occupe
 le port) :
 
@@ -163,7 +212,14 @@ ssh -i ~/.ssh/ecosort_azure -L 5000:localhost:5000 azureuser@$VM_IP \
 | `ImagePullBackOff` | Package GHCR encore privé, ou image pas encore poussée |
 | `CreateContainerConfigError` | Secret `ecosort-secrets` absent ou incomplet |
 | Pod bloqué en `Init` | PostgreSQL pas prêt : `kubectl logs deploy/ecosort-postgres -n ecosort` |
-| CD : VM injoignable | VM arrêtée par l'auto-shutdown, ou `ssh_allowed_cidr` trop restrictif |
+| CD : connexion SSH expirée | VM arrêtée par l'auto-shutdown, ou `ssh_allowed_cidr` trop restrictif |
+| CD ou poste : `Host key verification failed` | VM recréée, donc clé hôte différente : voir ci-dessous |
+| MLflow injoignable depuis un pod | Comportement voulu : `NetworkPolicy` `ecosort-mlflow-deny-ingress` |
+
+Après une recréation **volontaire** de la VM, retirer l'ancienne clé avec
+`ssh-keygen -R "$VM_IP"`, relancer la récupération de la clé hôte (étape 1), puis mettre à
+jour `AZURE_VM_KNOWN_HOSTS`. Si la VM n'a pas été recréée, ne pas contourner l'erreur : elle
+peut signaler une interception.
 
 Revenir à la version précédente : `kubectl rollout undo deployment/ecosort-api -n ecosort`.
 
@@ -201,13 +257,15 @@ terraform destroy
 az group exists -n ecosort-mlops-rg   # doit afficher false
 ```
 
-Changer `k3s_version`, `admin_username`, la clé SSH ou `cloud-init.yaml` recrée la VM, donc
+Changer `k3s_version`, `k3s_install_*`, `admin_username`, la clé SSH ou `cloud-init.yaml` recrée la VM, donc
 efface ces mêmes données. Toujours lire `terraform plan` avant d'appliquer.
 
 ## 7. Limites connues
 
-- **HTTP sans TLS.** Les clés API circulent en clair. Le port 443 répond avec le certificat
-  autosigné de Traefik ; un vrai certificat demande un nom de domaine.
+- **HTTP sans TLS.** Les clés API circulent en clair, et le port 443 répond avec le
+  certificat autosigné de Traefik. Azure fournit gratuitement un nom DNS pour l'IP publique
+  (`domain_name_label`), qui permet un certificat Let's Encrypt. C'est prévu dans une PR
+  dédiée, à fusionner avant de distribuer les clés API en production.
 - **SSH ouvert à Internet**, car les runners GitHub n'ont pas d'IP fixe. L'accès se fait par
   clé uniquement.
 - **Un seul noeud, sans sauvegarde.** La perte de la VM entraîne celle des données.

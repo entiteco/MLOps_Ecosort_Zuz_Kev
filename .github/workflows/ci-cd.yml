@@ -57,6 +57,9 @@ jobs:
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Holds the AZURE_VM_* secrets, readable only by this job. Must be limited to main:
+    # see infra/DEPLOY.md.
+    environment: production
     timeout-minutes: 45
     # Deployments run one at a time and are never interrupted halfway.
     concurrency:
@@ -131,26 +134,35 @@ jobs:
           VM_HOST: ${{ secrets.AZURE_VM_HOST }}
           VM_USER: ${{ secrets.AZURE_VM_USER }}
           VM_SSH_KEY: ${{ secrets.AZURE_VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.AZURE_VM_KNOWN_HOSTS }}
         run: |
-          if [ -z "$VM_HOST" ] || [ -z "$VM_USER" ] || [ -z "$VM_SSH_KEY" ]; then
-            echo "::error::Missing AZURE_VM_HOST, AZURE_VM_USER or AZURE_VM_SSH_KEY secret. See infra/DEPLOY.md."
-            exit 1
-          fi
+          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret AZURE_$name is missing from the production environment. See infra/DEPLOY.md."
+              exit 1
+            fi
+          done
           install -d -m 700 ~/.ssh
-          (umask 077 && printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/ecosort)
+          (
+            umask 077
+            printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/ecosort
+            printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          )
+          chmod 600 ~/.ssh/ecosort ~/.ssh/known_hosts
           cat > ~/.ssh/config <<EOF
           Host ecosort-vm
             HostName $VM_HOST
             User $VM_USER
             IdentityFile ~/.ssh/ecosort
             IdentitiesOnly yes
-            StrictHostKeyChecking accept-new
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
             ConnectTimeout 20
             ServerAliveInterval 15
           EOF
           chmod 600 ~/.ssh/config
           if ! ssh ecosort-vm true; then
-            echo "::error::VM unreachable over SSH. It may be stopped by the auto-shutdown: az vm start."
+            echo "::error::SSH failed. The VM may be stopped (az vm start), or its host key changed (update AZURE_VM_KNOWN_HOSTS)."
             exit 1
           fi
 
