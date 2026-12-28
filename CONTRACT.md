@@ -1,0 +1,132 @@
+# Contrat d'interface EcoSort
+
+Ce document fait foi entre le pôle ML et le pôle Backend/Ops. Toute modification passe
+par une pull request relue par les deux.
+
+Les points marqués **(précision)** complètent la spécification initiale là où elle
+laissait un choix ouvert ; ils sont à valider ensemble.
+
+## 1. Classes
+
+Ordre des index 0 à 5 : `["cardboard", "glass", "metal", "paper", "plastic", "trash"]`.
+
+## 2. Modèle ONNX
+
+Fichier : `models/model_int8.onnx`, chemin lu dans `MODEL_PATH`
+(défaut : `/app/models/model_int8.onnx`).
+
+| Tenseur | Nom | Shape | Type | Contenu |
+|---|---|---|---|---|
+| Entrée | `input` | `[1, 3, 224, 224]` | float32 | RGB, normalisé ImageNet |
+| Sortie | `output` | `[1, 6]` | float32 | logits bruts, l'API applique softmax |
+
+Prétraitement, implémenté dans `src/api/preprocessing.py` :
+
+1. Orientation EXIF appliquée, conversion RGB **(précision)**.
+2. Redimensionnement direct en 224x224, bilinéaire Pillow, sans crop **(précision)**.
+3. Division par 255.
+4. Normalisation mean=`[0.485, 0.456, 0.406]`, std=`[0.229, 0.224, 0.225]`.
+
+Version du modèle **(précision)** : métadonnée ONNX `model_version` (`metadata_props`).
+Si elle est absente, l'API utilise `sha256-<12 premiers caractères>` du fichier.
+
+L'API contrôle les noms, la shape et le type au démarrage. Un modèle non conforme n'est
+pas chargé et `/health` répond 503.
+
+## 3. Statistiques de référence
+
+Fichier : `models/reference_stats.json`, calculé sur le jeu d'entraînement
+**(précision : format)**.
+
+```json
+{
+  "model_version": "1.0.0",
+  "is_dummy": false,
+  "n_samples": 2000,
+  "features": {
+    "mean_r": {"mean": 0.66, "std": 0.12, "bin_edges": [0.0, 0.1], "bin_counts": [12]}
+  },
+  "class_distribution": {"cardboard": 0.16}
+}
+```
+
+- `features` contient `mean_r`, `mean_g`, `mean_b` et `mean_brightness`.
+- `bin_edges` compte un élément de plus que `bin_counts` (10 intervalles de 0 à 1).
+- `class_distribution` contient les 6 classes.
+
+Les statistiques d'image sont calculées après redimensionnement et avant normalisation,
+dans [0, 1]. Luminosité : `0.299 R + 0.587 G + 0.114 B` **(précision)**.
+
+## 4. PostgreSQL
+
+Base `ecosort` (tables créées par l'API au démarrage) et base `mlflow`.
+
+`api_users` : `id`, `username` (unique), `api_key` (SHA-256 de la clé, unique),
+`created_at`, `is_active`.
+
+`prediction_logs` : `id`, `user_id` (FK `api_users.id`), `created_at`, `model_version`,
+`predicted_class`, `confidence`, `latency_ms`, `mean_r`, `mean_g`, `mean_b`,
+`mean_brightness`. Les six derniers champs sont des float.
+
+Utilisateurs créés au démarrage : `kevin`, `zuzanna`, `locust_user`. Leurs clés viennent de
+`SEED_API_KEY_KEVIN`, `SEED_API_KEY_ZUZANNA` et `SEED_API_KEY_LOCUST_USER`, et sont
+réappliquées à chaque démarrage de l'API **(précision)**.
+
+`create_all` ne modifie pas une table existante : un changement de schéma demandera une
+migration.
+
+## 5. API HTTP
+
+Authentification par le header `X-API-Key`. Clé absente, invalide ou utilisateur inactif : 401.
+
+| Route | Auth | Réponse |
+|---|---|---|
+| `GET /health` | non | `{"status": "ok", "model_path": str, "model_loaded": true}` ; 503 si le modèle n'est pas chargé |
+| `POST /predict` | oui | voir ci-dessous |
+| `GET /usage` | oui | `{"usage": [{"user", "request_count", "avg_latency_ms", "last_request_at"}]}`, tous utilisateurs |
+| `GET /drift?limit=500` | oui | rapport de `compute_drift_report` sur les `limit` dernières prédictions |
+
+`POST /predict` reçoit un formulaire multipart avec le champ `file` et retourne :
+
+```json
+{
+  "predicted_class": "glass",
+  "confidence": 0.91,
+  "probabilities": {"cardboard": 0.01, "glass": 0.91, "metal": 0.02, "paper": 0.02, "plastic": 0.03, "trash": 0.01},
+  "latency_ms": 8.4,
+  "model_version": "1.0.0",
+  "user": "kevin"
+}
+```
+
+`latency_ms` mesure l'inférence ONNX seule, sans décodage ni base de données **(précision)**.
+
+Erreurs : 400 image illisible, 413 plus de 10 Mo, 422 champ `file` absent,
+503 modèle ou statistiques indisponibles.
+
+## 6. Détection de drift
+
+`src/drift/detector.py` :
+
+```python
+def compute_drift_report(reference_stats: dict, prod_records: list[dict]) -> dict: ...
+```
+
+- `reference_stats` : contenu de `reference_stats.json`.
+- `prod_records` : colonnes de `prediction_logs` sauf `id` et `user_id`, du plus récent au
+  plus ancien.
+- Retour : `status`, `reason`, `drift_detected`, `n_records`, `min_records`, `features`.
+
+Jusqu'à la Phase 2, `status` vaut toujours `pending_implementation` et `drift_detected`
+vaut `null`.
+
+## 7. Répartition des fichiers
+
+| Pôle | Chemins |
+|---|---|
+| ML | `src/training/`, `models/`, `reports/` |
+| Backend/Ops | `src/api/`, `src/ui/`, `infra/`, `load_tests/`, `docker-compose.yml` |
+| Commun, relu à deux | `CONTRACT.md`, `src/drift/`, `src/api/preprocessing.py`, `requirements-dev.txt` |
+
+Une branche par tâche, fusion par pull request. `models/model_int8.onnx` est binaire et ne
+peut pas être fusionné : une seule personne le modifie à la fois.

@@ -1,0 +1,8 @@
+**
+!src/api/**
+!src/drift/**
+!src/ui/**
+!src/__init__.py
+!models/model_int8.onnx
+!models/reference_stats.json
+**/__pycache__

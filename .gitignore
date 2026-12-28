@@ -1,0 +1,37 @@
+# Secrets and local configuration
+.env
+*.pem
+*.key
+infra/k8s/secret.yaml
+k3s.yaml
+*kubeconfig*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+venv/
+env/
+
+# Data and training artifacts (tracked in MLflow, not in Git)
+data/
+mlruns/
+mlartifacts/
+
+# Only the two contract artifacts are versioned in models/
+models/*
+!models/model_int8.onnx
+!models/reference_stats.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
