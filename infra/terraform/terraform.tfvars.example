@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars, which is ignored by Git.
+
+# Or: export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+# subscription_id = "00000000-0000-0000-0000-000000000000"
+
+location            = "francecentral"
+vm_size             = "Standard_B2ms"
+ssh_public_key_path = "~/.ssh/ecosort_azure.pub"
+
+# GitHub-hosted runners need port 22: restrict it only if you deploy manually.
+ssh_allowed_cidr = "0.0.0.0/0"
+
+# Uncomment to reach the k3s API from your own IP.
+# k3s_api_allowed_cidr = "203.0.113.10/32"
+
+auto_shutdown_enabled  = true
+auto_shutdown_time     = "2200"
+auto_shutdown_timezone = "Romance Standard Time"
