@@ -50,3 +50,18 @@ la machine. Compter environ 25 minutes sur un processeur de portable. Pour un es
   les courbes, la matrice de confusion et le modèle `ecosort-classifier`.
 
 Fichiers produits dans `models/` : `best_model.pt` (non versionné) et `reference_stats.json`.
+
+## 3. Exporter, quantifier et comparer
+
+```bash
+python -m src.training.quantize_and_benchmark
+```
+
+Le script exporte `models/model_fp32.onnx`, essaie plusieurs méthodes de quantization INT8,
+garde la meilleure dans `models/model_int8.onnx` et compare les deux modèles dans
+[reports/quantization_benchmark.md](../../reports/quantization_benchmark.md). Il échoue si la
+version INT8 perd plus de 0,05 de F1-macro en validation. Il met aussi à jour
+`models/reference_stats.json` avec les prédictions du modèle INT8, et enregistre ce modèle dans
+le Model Registry de MLflow avec l'alias `production`.
+
+Pour que l'API charge le nouveau modèle : `docker compose restart api`.
