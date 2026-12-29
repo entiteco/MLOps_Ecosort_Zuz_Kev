@@ -1,0 +1,2 @@
+-r ../api/requirements.txt
+huggingface_hub==2.8.0
