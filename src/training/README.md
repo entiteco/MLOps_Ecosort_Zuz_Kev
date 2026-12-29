@@ -31,3 +31,22 @@ Le script télécharge TrashNet (`garythung/trashnet`, 43 Mo) et crée un décou
 Seule l'archive `dataset-resized.zip` est utilisée. Le dépôt Hugging Face contient aussi les
 mêmes photos en haute résolution : charger les deux placerait des copies d'une même image
 dans l'entraînement et dans le test, ce qui fausserait les scores.
+
+## 2. Entraîner le modèle
+
+```bash
+docker compose up -d mlflow
+python -m src.training.train
+```
+
+Fine-tuning de MobileNetV3-Small pré-entraîné sur ImageNet, sur CPU, CUDA ou Apple MPS selon
+la machine. Compter environ 25 minutes sur un processeur de portable. Pour un essai rapide :
+`--limit-per-class 12 --epochs 2 --output-dir <dossier temporaire existant>`.
+
+- Les classes rares ont un poids plus fort dans la fonction de perte.
+- Le meilleur epoch est choisi sur le F1-macro de validation ; le jeu de test ne sert qu'une
+  fois, à la fin.
+- MLflow (`MLFLOW_TRACKING_URI`, défaut `http://localhost:5000`) reçoit les hyperparamètres,
+  les courbes, la matrice de confusion et le modèle `ecosort-classifier`.
+
+Fichiers produits dans `models/` : `best_model.pt` (non versionné) et `reference_stats.json`.
