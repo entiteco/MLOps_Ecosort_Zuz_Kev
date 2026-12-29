@@ -1,0 +1,139 @@
+# Internal service, not exposed by the Ingress because it has no authentication.
+# Access: kubectl port-forward -n ecosort svc/ecosort-mlflow 5000:5000
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ecosort-mlflow-artifacts
+  namespace: ecosort
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ecosort-mlflow
+  namespace: ecosort
+  labels:
+    app: ecosort-mlflow
+spec:
+  replicas: 1
+  # Avoids two servers running database migrations at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ecosort-mlflow
+  template:
+    metadata:
+      labels:
+        app: ecosort-mlflow
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            # -U is required because UID 1000 has no name in this image. No login is attempted.
+            - until pg_isready -h ecosort-postgres -U postgres -d mlflow; do sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      containers:
+        - name: mlflow
+          image: ghcr.io/entiteco/mlops_ecosort_zuz_kev-mlflow:latest
+          imagePullPolicy: Always
+          command:
+            - mlflow
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=1
+            - --serve-artifacts
+            - --artifacts-destination=/mlartifacts
+            - --allowed-hosts=ecosort-mlflow:5000,ecosort-mlflow.ecosort.svc.cluster.local:5000,localhost:*,127.0.0.1:*
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ecosort-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ecosort-secrets
+                  key: POSTGRES_PASSWORD
+            # $(VAR) is expanded by Kubernetes from the variables declared above.
+            - name: MLFLOW_BACKEND_STORE_URI
+              value: postgresql+psycopg2://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@ecosort-postgres:5432/mlflow
+            - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+              valueFrom:
+                configMapKeyRef:
+                  name: ecosort-config
+                  key: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          # The first start creates the MLflow tables.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 48
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: artifacts
+              mountPath: /mlartifacts
+      volumes:
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: ecosort-mlflow-artifacts
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ecosort-mlflow
+  namespace: ecosort
+spec:
+  type: ClusterIP
+  selector:
+    app: ecosort-mlflow
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http

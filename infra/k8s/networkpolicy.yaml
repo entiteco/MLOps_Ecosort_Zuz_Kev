@@ -1,0 +1,25 @@
+# MLflow has no authentication and no other pod calls it: all pod traffic to it is denied.
+# "kubectl port-forward" and the kubelet probes, which come from the node, still work.
+# Pods not selected here (PostgreSQL, API, UI) keep their default open access.
+#
+# To allow a given pod later, for example the API, replace "ingress: []" with:
+#
+#   ingress:
+#     - from:
+#         - podSelector:
+#             matchLabels:
+#               app: ecosort-api
+#       ports:
+#         - protocol: TCP
+#           port: 5000
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ecosort-mlflow-deny-ingress
+  namespace: ecosort
+spec:
+  podSelector:
+    matchLabels:
+      app: ecosort-mlflow
+  policyTypes: ["Ingress"]
+  ingress: []

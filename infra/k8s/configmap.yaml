@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ecosort-config
+  namespace: ecosort
+data:
+  # PostgreSQL. The init script creates the "mlflow" database.
+  POSTGRES_DB: ecosort
+
+  # API
+  MODEL_PATH: /app/models/model_int8.onnx
+  REFERENCE_STATS_PATH: /app/models/reference_stats.json
+  # Public prefix removed by Traefik: lets Swagger work on /api/docs.
+  UVICORN_ROOT_PATH: /api
+
+  # UI
+  API_URL: http://ecosort-api:8000
+
+  # MLflow. The job workers (GenAI features, unused here) take about 1.5 GB of RAM.
+  MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"

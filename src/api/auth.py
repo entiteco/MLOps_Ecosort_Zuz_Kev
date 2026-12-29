@@ -24,6 +24,11 @@ def get_current_user(
                 ApiUser.api_key == hash_api_key(api_key), ApiUser.is_active.is_(True)
             )
         )
+    # Required even though this only reads: it ends the transaction and returns the connection
+    # to the QueuePool. Otherwise, under high concurrency, requests waiting for a thread hold
+    # every connection while the threads wait for one, and the API freezes.
+    # "user" stays readable because the session uses expire_on_commit=False.
+    db.commit()
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or invalid API key")
     return user

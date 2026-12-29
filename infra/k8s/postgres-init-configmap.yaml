@@ -1,0 +1,11 @@
+# Copy of infra/postgres/init/01-create-mlflow-db.sql: keep both identical.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-configmap
+  namespace: ecosort
+data:
+  01-create-mlflow-db.sql: |
+    -- Runs once, when the PostgreSQL volume is created.
+    -- The "ecosort" database is created by POSTGRES_DB; its tables are created by the API.
+    CREATE DATABASE mlflow;

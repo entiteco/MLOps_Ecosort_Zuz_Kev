@@ -128,10 +128,112 @@ def compute_drift_report(reference_stats: dict, prod_records: list[dict]) -> dic
 - `reference_stats` : contenu de `reference_stats.json`.
 - `prod_records` : colonnes de `prediction_logs` sauf `id` et `user_id`, du plus récent au
   plus ancien.
-- Retour : `status`, `reason`, `drift_detected`, `n_records`, `min_records`, `features`.
+- Retour : le dictionnaire ci-dessous, renvoyé tel quel par `GET /drift`. Il ne contient que
+  des types Python natifs. Une valeur non calculable vaut `null`, jamais `NaN`, tant que les
+  données d'entrée sont des nombres finis.
 
-Jusqu'à la Phase 2, `status` vaut toujours `pending_implementation` et `drift_detected`
-vaut `null`.
+Les échantillons de référence sont lus dans la clé `samples` de `reference_stats.json` :
+`n_samples`, une liste de valeurs pour `mean_r`, `mean_g`, `mean_b`, `mean_brightness` et
+`confidence`, et `predicted_class_counts` (nombre de prédictions par classe). Ils viennent des
+jeux de validation et de test.
+
+### Champs de premier niveau
+
+| Champ | Type | Contenu |
+|---|---|---|
+| `status` | str | `ok` si les tests ont pu être lancés, sinon `pending_implementation` |
+| `reason` | str ou null | `null` si `status` vaut `ok`, sinon `insufficient_data` ou `reference_samples_missing` (prioritaire) |
+| `drift_detected` | bool ou null | verdict global ; `null` si `status` ne vaut pas `ok` |
+| `global_drift_detected` | bool ou null | toujours égal à `drift_detected` |
+| `n_records` | int | nombre de prédictions reçues |
+| `n_records_same_model` | int | celles dont `model_version` est la version de la référence |
+| `n_reference` | int | `samples.n_samples`, 0 si `samples` est absent |
+| `min_records` | int | 30, minimum de prédictions pour lancer un test |
+| `alpha` | float | 0.05, seuil de chaque test |
+| `global_alpha` | float | `alpha / 6` (correction de Bonferroni), seuil du verdict global |
+| `features` | dict | drift d'entrée : `mean_r`, `mean_g`, `mean_b`, `mean_brightness` |
+| `outputs` | dict | drift de sortie : `confidence`, `predicted_class` |
+
+### Détail de chaque mesure
+
+Toutes les mesures de `features` et `outputs` contiennent :
+
+| Champ | Type | Contenu |
+|---|---|---|
+| `test` | str | `ks` (Kolmogorov-Smirnov), ou `chi2` pour `predicted_class` |
+| `statistic` | float ou null | statistique du test |
+| `p_value` | float ou null | p-value du test |
+| `drift_detected` | bool ou null | `p_value < alpha` ; `null` si le test n'a pas été lancé |
+
+Mesures `ks` : `reference` et `production` valent `{"mean", "std", "min", "median", "max"}`
+(float), ou `null` sans aucune valeur. `reference_mean` et `production_mean` reprennent
+leur moyenne.
+
+Mesure `chi2` : `reference` et `production` donnent la fréquence de chaque classe, entre 0 et 1.
+Sans prédiction, toutes les fréquences de `production` valent 0. Il n'y a ni `reference_mean`
+ni `production_mean`.
+
+### Règles
+
+- Les tests de `features` utilisent toutes les prédictions et demandent
+  `n_records >= min_records`.
+- Les tests de `outputs` n'utilisent que les prédictions du modèle de référence et demandent
+  `n_records_same_model >= min_records`. Sinon, leurs champs `statistic`, `p_value` et
+  `drift_detected` valent `null`, même si `status` vaut `ok`.
+- Le verdict global est `true` si la plus petite p-value disponible est inférieure à
+  `global_alpha`. Une mesure peut donc avoir `drift_detected` à `true` sans alerte globale.
+- Les résumés et les fréquences sont fournis même quand les tests ne sont pas lancés.
+
+### Exemple
+
+Extrait : les trois autres mesures `ks` de `features` ont le même format que `mean_r`.
+
+```json
+{
+  "status": "ok",
+  "reason": null,
+  "drift_detected": true,
+  "global_drift_detected": true,
+  "n_records": 120,
+  "n_records_same_model": 120,
+  "n_reference": 756,
+  "min_records": 30,
+  "alpha": 0.05,
+  "global_alpha": 0.008333333333333333,
+  "features": {
+    "mean_r": {
+      "test": "ks",
+      "statistic": 0.134,
+      "p_value": 0.0445,
+      "drift_detected": true,
+      "reference_mean": 0.669,
+      "production_mean": 0.674,
+      "reference": {"mean": 0.669, "std": 0.0789, "min": 0.309, "median": 0.678, "max": 0.853},
+      "production": {"mean": 0.674, "std": 0.0871, "min": 0.39, "median": 0.695, "max": 0.816}
+    }
+  },
+  "outputs": {
+    "confidence": {
+      "test": "ks",
+      "statistic": 0.199,
+      "p_value": 0.00046,
+      "drift_detected": true,
+      "reference_mean": 0.835,
+      "production_mean": 0.895,
+      "reference": {"mean": 0.835, "std": 0.165, "min": 0.223, "median": 0.906, "max": 0.999},
+      "production": {"mean": 0.895, "std": 0.123, "min": 0.384, "median": 0.94, "max": 0.999}
+    },
+    "predicted_class": {
+      "test": "chi2",
+      "statistic": 18.5,
+      "p_value": 0.00238,
+      "drift_detected": true,
+      "reference": {"cardboard": 0.163, "glass": 0.187, "metal": 0.181, "paper": 0.226, "plastic": 0.179, "trash": 0.0648},
+      "production": {"cardboard": 0.167, "glass": 0.158, "metal": 0.175, "paper": 0.158, "plastic": 0.167, "trash": 0.175}
+    }
+  }
+}
+```
 
 ## 7. Répartition des fichiers
 

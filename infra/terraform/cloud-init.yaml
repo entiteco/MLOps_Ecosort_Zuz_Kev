@@ -1,0 +1,40 @@
+#cloud-config
+# Rendered by templatefile() in main.tf.
+package_update: true
+packages:
+  - curl
+  - jq
+
+write_files:
+  - path: /etc/rancher/k3s/config.yaml
+    permissions: "0644"
+    content: |
+      # Traefik, ServiceLB, local-path and metrics-server (needed by the HPA) stay enabled.
+      # This file gives full cluster access: readable by root and the administrator only.
+      write-kubeconfig-mode: "0640"
+      write-kubeconfig-group: "${admin_username}"
+      tls-san:
+        - "${public_ip}"
+
+  - path: /usr/local/sbin/bootstrap-k3s.sh
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      installer="$(mktemp)"
+      trap 'rm -f "$installer"' EXIT
+
+      # Official script at a fixed commit. A wrong checksum stops everything here.
+      # The script itself then verifies the checksum of the k3s binary.
+      curl -fsSL --retry 10 --retry-delay 5 --retry-all-errors -o "$installer" \
+        "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_install_commit}/install.sh"
+      echo "${k3s_install_sha256}  $installer" | sha256sum -c -
+      INSTALL_K3S_VERSION="${k3s_version}" sh "$installer"
+
+      # k3s.yaml targets https://127.0.0.1:6443, which is valid on the VM itself.
+      install -d -m 0700 -o "${admin_username}" -g "${admin_username}" "/home/${admin_username}/.kube"
+      install -m 0600 -o "${admin_username}" -g "${admin_username}" \
+        /etc/rancher/k3s/k3s.yaml "/home/${admin_username}/.kube/config"
+
+runcmd:
+  - /usr/local/sbin/bootstrap-k3s.sh

@@ -1,0 +1,112 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ecosort-postgres-data
+  namespace: ecosort
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ecosort-postgres
+  namespace: ecosort
+  labels:
+    app: ecosort-postgres
+spec:
+  replicas: 1
+  # Two PostgreSQL servers must never share the same data directory.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ecosort-postgres
+  template:
+    metadata:
+      labels:
+        app: ecosort-postgres
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ecosort-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ecosort-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: ecosort-config
+                  key: POSTGRES_DB
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          # TCP check: the temporary server used during init only listens on the Unix socket.
+          startupProbe:
+            exec:
+              command: &pg_isready
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            exec:
+              command: *pg_isready
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: *pg_isready
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ecosort-postgres-data
+        - name: init
+          configMap:
+            name: postgres-init-configmap
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ecosort-postgres
+  namespace: ecosort
+spec:
+  type: ClusterIP
+  selector:
+    app: ecosort-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

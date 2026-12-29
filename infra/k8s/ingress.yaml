@@ -1,0 +1,51 @@
+# Two Ingress objects because a Traefik middleware applies to every path of an Ingress.
+# Traefik gives priority to the longest rule, so /api wins over /.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: strip-api-prefix
+  namespace: ecosort
+spec:
+  stripPrefix:
+    prefixes:
+      - /api
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ecosort-api
+  namespace: ecosort
+  annotations:
+    # Format: <namespace>-<middleware>@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: ecosort-strip-api-prefix@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: ecosort-api
+                port:
+                  name: http
+---
+# Traefik forwards the Streamlit WebSocket (/_stcore/stream) without extra configuration.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ecosort-ui
+  namespace: ecosort
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ecosort-ui
+                port:
+                  name: http
