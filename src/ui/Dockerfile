@@ -9,6 +9,7 @@ RUN pip install -r /tmp/requirements.txt
 RUN useradd --create-home --uid 1000 app
 WORKDIR /app
 COPY src/ui/app.py ./app.py
+COPY src/ui/.streamlit ./.streamlit
 
 USER app
 EXPOSE 8501
