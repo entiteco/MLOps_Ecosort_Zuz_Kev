@@ -1,0 +1,19 @@
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#0b6b57"
+backgroundColor = "#eaf6f2"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#10312e"
+baseRadius = "0.9rem"
+font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+headingFont = "Bricolage Grotesque:https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&display=swap"
+
+[theme.sidebar]
+primaryColor = "#8fe3c8"
+backgroundColor = "#0b5a4a"
+secondaryBackgroundColor = "#0a463d"
+textColor = "#f1fbf7"
+borderColor = "#5fae9a"

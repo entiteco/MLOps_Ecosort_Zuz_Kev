@@ -33,10 +33,17 @@ Si elle est absente, l'API utilise `sha256-<12 premiers caractères>` du fichier
 L'API contrôle les noms, la shape et le type au démarrage. Un modèle non conforme n'est
 pas chargé et `/health` répond 503.
 
+Modèle de comparaison : `models/model_fp32.onnx`, version non quantifiée, est autorisé dans
+Git et dans l'image API pour le benchmark Locust fp32/int8 de la Phase 4. Il est optionnel :
+le build de l'image fonctionne sans lui et l'embarque dès qu'il est commité. Il respecte les
+mêmes tenseurs et tient dans un seul fichier, sans fichier de poids externe (`.onnx.data`).
+L'API sert `model_int8.onnx` par défaut ; le benchmark sélectionne le modèle fp32 avec
+`MODEL_PATH=/app/models/model_fp32.onnx`.
+
 ## 3. Statistiques de référence
 
-Fichier : `models/reference_stats.json`, calculé sur le jeu d'entraînement
-**(précision : format)**.
+Fichier : `models/reference_stats.json`. Les champs ci-dessous sont calculés sur le jeu
+d'entraînement **(précision : format)**.
 
 ```json
 {
@@ -53,6 +60,12 @@ Fichier : `models/reference_stats.json`, calculé sur le jeu d'entraînement
 - `features` contient `mean_r`, `mean_g`, `mean_b` et `mean_brightness`.
 - `bin_edges` compte un élément de plus que `bin_counts` (10 intervalles de 0 à 1).
 - `class_distribution` contient les 6 classes.
+
+Extensibilité : le pôle ML (Zuzanna) conserve tous les champs ci-dessus, avec leur nom et leur
+format, et peut ajouter des clés. Sont notamment prévus les échantillons de référence
+nécessaires aux tests statistiques KS et Chi-2 : RGB, luminosité, confiance et distribution
+des classes, calculés sur le jeu de validation ou de test. L'API ne valide pas les clés
+supplémentaires et transmet le fichier complet à `compute_drift_report`.
 
 Les statistiques d'image sont calculées après redimensionnement et avant normalisation,
 dans [0, 1]. Luminosité : `0.299 R + 0.587 G + 0.114 B` **(précision)**.
@@ -124,9 +137,9 @@ vaut `null`.
 
 | Pôle | Chemins |
 |---|---|
-| ML | `src/training/`, `models/`, `reports/` |
-| Backend/Ops | `src/api/`, `src/ui/`, `infra/`, `load_tests/`, `docker-compose.yml` |
+| ML / Produit (Zuzanna) | `src/training/`, `models/`, `reports/`, `src/ui/app.py`, `src/ui/requirements.txt` |
+| Infra / Ops (Kévin) | `src/api/`, `src/ui/Dockerfile`, `infra/`, `load_tests/`, `docker-compose.yml` |
 | Commun, relu à deux | `CONTRACT.md`, `src/drift/`, `src/api/preprocessing.py`, `requirements-dev.txt` |
 
-Une branche par tâche, fusion par pull request. `models/model_int8.onnx` est binaire et ne
-peut pas être fusionné : une seule personne le modifie à la fois.
+Une branche par tâche, fusion par pull request. Les fichiers `models/*.onnx` sont binaires et
+ne peuvent pas être fusionnés : une seule personne les modifie à la fois.

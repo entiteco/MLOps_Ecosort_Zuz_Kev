@@ -20,9 +20,10 @@ data/
 mlruns/
 mlartifacts/
 
-# Only the two contract artifacts are versioned in models/
+# Only the artifacts listed in CONTRACT.md are versioned in models/
 models/*
 !models/model_int8.onnx
+!models/model_fp32.onnx
 !models/reference_stats.json
 
 # Terraform
